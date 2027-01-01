@@ -2,7 +2,7 @@ window.LESSONS = [
   {
     id: 1,
     title: "Bài 1",
-    mp3: "https://hbrzocnmdjdavjottget.supabase.co/storage/v1/object/public/Vstep_Audio/1.mp3",
+    mp3: "https://supabase.com/dashboard/project/hbrzocnmdjdavjottget/storage/files/buckets/Vstep_Audio?preview=1.mp3",
     srt: "1.srt"
   },
   {
