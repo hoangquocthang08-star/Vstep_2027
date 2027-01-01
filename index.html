@@ -157,10 +157,21 @@
   <input id="mediaFilesInput" type="file" multiple hidden />
 
   <script type="module">
-    import { pipeline, env } from "https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2";
+    let pipelineFn = null;
+    let transformersEnv = null;
+    let whisperLoadError = "";
 
-    env.allowLocalModels = false;
-    env.useBrowserCache = true;
+    try {
+      const mod = await import("https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2");
+      pipelineFn = mod.pipeline;
+      transformersEnv = mod.env;
+      if (transformersEnv) {
+        transformersEnv.allowLocalModels = false;
+        transformersEnv.useBrowserCache = true;
+      }
+    } catch (err) {
+      whisperLoadError = err?.message || "Không tải được @xenova/transformers.";
+    }
 
     const TARGET_SAMPLE_RATE = 16000;
     const CHUNK_SAMPLES = TARGET_SAMPLE_RATE * 30;
@@ -202,6 +213,7 @@
     let lastTick = 0;
     let mp3Label = "Audio";
     let currentMp3File = "";
+    let currentMp3Source = "";
     let currentSrtFile = "1.srt";
     let generatedSrtContent = "";
     let isGeneratingSrt = false;
@@ -258,7 +270,12 @@
     }
 
     function buildSRT(list) {
-      return list.map((c, i) => `${i + 1}\n${toSrtTime(c.start)} --> ${toSrtTime(c.end)}\n${c.text}`).join("\n\n") + "\n";
+      return list.map((c, i) => `${i + 1}
+${toSrtTime(c.start)} --> ${toSrtTime(c.end)}
+${c.text}`).join("
+
+") + "
+";
     }
 
     function fmt(t) {
@@ -269,11 +286,18 @@
     }
 
     function parseSRT(raw) {
-      const blocks = String(raw || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").split(/\n\s*\n+/);
+      const blocks = String(raw || "").replace(/
+/g, "
+").replace(/
+/g, "
+").split(/
+\s*
++/);
       const list = [];
       const timeRe = /(\d{1,2}:\d{2}:\d{2}[,\.]\d{3})\s*-->\s*(\d{1,2}:\d{2}:\d{2}[,\.]\d{3})/;
       for (const block of blocks) {
-        const lines = block.split("\n").map((s) => s.trim()).filter(Boolean);
+        const lines = block.split("
+").map((s) => s.trim()).filter(Boolean);
         if (lines.length < 2) continue;
         let idx = String(list.length + 1);
         let tLineIdx = 0;
@@ -363,7 +387,7 @@
       btnPlayPause.className = "ctrl-btn btn-pause";
       renderAt(hasAudio ? audio.currentTime : fallbackElapsed);
       startTimer();
-      setLog("Đang phát (LOOP): " + currentMp3File);
+      setLog("Đang phát (LOOP): " + (currentMp3Source || currentMp3File));
     }
 
     function pausePlay() {
@@ -432,6 +456,11 @@
       }
       if (!hasAudio || hasLoadedSrt) return;
 
+      if (!pipelineFn) {
+        setLog("Không tải được Whisper AI: " + (whisperLoadError || "kiểm tra kết nối CDN."));
+        return;
+      }
+
       isGeneratingSrt = true;
       cancelWhisperRequested = false;
       generatedSrtContent = "";
@@ -445,7 +474,7 @@
 
       try {
         const key = String(currentMp3File || "").toLowerCase();
-        const source = localMediaFiles.get(key) || audio.currentSrc || audio.src;
+        const source = localMediaFiles.get(key) || (currentMp3Source && /^https?:\/\//i.test(currentMp3Source) ? currentMp3Source : (audio.currentSrc || audio.src));
         if (!source) throw new Error("Không tìm thấy nguồn MP3.");
 
         const audioData = await normalizeAudioTo16kMono(source);
@@ -455,7 +484,7 @@
         if (!transcriber || loadedModelId !== selectedModel) {
           subText.textContent = `Đang tải ${selectedModel}...`;
           setLog(`Đang tải mô hình ${selectedModel}...`);
-          transcriber = await pipeline("automatic-speech-recognition", selectedModel, {
+          transcriber = await pipelineFn("automatic-speech-recognition", selectedModel, {
             progress_callback: (info) => {
               if (info.status === "progress" && typeof info.progress === "number") {
                 const pct = Math.min(99, Math.round(info.progress));
@@ -559,7 +588,7 @@
       for (let i = startIndex; i < text.length; i++) {
         const ch = text[i];
         if (escaped) { escaped = false; continue; }
-        if (ch === "\\") { escaped = true; continue; }
+        if (ch === "\") { escaped = true; continue; }
         if (inString) { if (ch === inString) inString = null; continue; }
         if (ch === '"' || ch === "'" || ch === "`") { inString = ch; continue; }
         if (ch === "[") depth++;
@@ -572,7 +601,7 @@
     }
 
     function parseDataJsText(code) {
-      const text = String(code || "").replace(/^\uFEFF/, "").trim();
+      const text = String(code || "").replace(/^﻿/, "").trim();
       if (!text) return [];
       const eqMatch = text.match(/(?:window\.)?LESSONS\s*=\s*/i);
       if (eqMatch) {
@@ -589,7 +618,8 @@
         }
       }
       try {
-        const fn = new Function(text + '\nreturn typeof LESSONS !== "undefined" ? LESSONS : null;');
+        const fn = new Function(text + '
+return typeof LESSONS !== "undefined" ? LESSONS : null;');
         return extractLessons(fn());
       } catch (_) {
         return [];
@@ -645,11 +675,13 @@
     }
 
     async function resolveMediaSource(fileName) {
-      const key = String(fileName || "").trim().toLowerCase();
+      const raw = String(fileName || "").trim();
+      if (/^https?:\/\//i.test(raw)) return { url: raw, isLocal: false };
+      const key = raw.toLowerCase();
       if (localObjectUrls.has(key)) return { url: localObjectUrls.get(key), isLocal: true };
       const isRestrictedLocal = location.protocol === "content:" || location.protocol === "file:";
       if (isRestrictedLocal) return { url: "", isLocal: false };
-      return { url: key, isLocal: false };
+      return { url: raw, isLocal: false };
     }
 
     function loadDataScript(forceReload = false) {
@@ -708,7 +740,11 @@
       lessonSelect.value = String(index);
 
       const fallbackNum = item.id ?? (index + 1);
-      const mp3File = String(item.mp3 || `${fallbackNum}.mp3`).trim().toLowerCase();
+      const rawMp3 = String(item.mp3 || `${fallbackNum}.mp3`).trim();
+      const isRemoteMp3 = /^https?:\/\//i.test(rawMp3);
+      const mp3File = isRemoteMp3
+        ? decodeURIComponent(rawMp3.split("/").pop().split("?")[0] || `${fallbackNum}.mp3`).toLowerCase()
+        : rawMp3.toLowerCase();
       const srtFile = String(item.srt || `${fallbackNum}.srt`).trim().toLowerCase();
       mp3Label = item.title || `Bài ${fallbackNum}`;
       currentMp3File = mp3File;
@@ -716,12 +752,14 @@
       generatedSrtContent = "";
       hasLoadedSrt = false;
 
-      const mp3Resolved = await resolveMediaSource(mp3File);
+      const mp3Resolved = await resolveMediaSource(rawMp3);
       if (mp3Resolved.url) {
+        currentMp3Source = mp3Resolved.url;
         audio.src = mp3Resolved.url;
         audio.load();
         hasAudio = true;
       } else {
+        currentMp3Source = "";
         audio.removeAttribute("src");
         audio.load();
         hasAudio = false;
@@ -800,7 +838,7 @@
           subNext.textContent = "Mở qua GitHub Pages / local server (Termux, KSWEB) để tự nạp data.js.";
         } else {
           subText.textContent = "Không tìm thấy danh sách bài học trong data.js.";
-          subNext.textContent = "Kiểm tra file data.js nằm cùng cấp với main.html.";
+          subNext.textContent = "Kiểm tra file data.js nằm cùng cấp với index.html.";
         }
         updateSrtButtons();
         return;
@@ -867,7 +905,7 @@
     audio.addEventListener("loadedmetadata", () => renderAt(audio.currentTime || 0));
     audio.addEventListener("error", () => {
       const code = audio.error ? audio.error.code : "?";
-      setLog(`Lỗi phát MP3 (${currentMp3File || "không rõ"}, mã ${code}).`);
+      setLog(`Lỗi phát MP3 (${currentMp3Source || currentMp3File || "không rõ"}, mã ${code}).`);
     });
 
     window.addEventListener("load", () => initLessons(false));
