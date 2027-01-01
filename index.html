@@ -1,0 +1,876 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0b0f19" />
+  <title>MP3 + SRT Loop Player v3</title>
+  <style>
+    :root {
+      --bg: #0b0f19;
+      --surface-2: #1b2438;
+      --border: rgba(255, 255, 255, 0.1);
+      --text: #f3f4f6;
+      --muted: #9ca3af;
+      --primary: #3b82f6;
+      --green: #10b981;
+      --amber: #f59e0b;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0;
+      min-height: 100dvh;
+      font-family: system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      justify-content: center;
+      padding: 14px;
+    }
+    .app { width: 100%; max-width: 560px; display: flex; flex-direction: column; gap: 12px; }
+    .header { display: flex; justify-content: space-between; align-items: center; }
+    .header h1 { margin: 0; font-size: 17px; }
+    .badge {
+      font-size: 11px; font-weight: 700; padding: 4px 10px; border-radius: 999px;
+      background: rgba(16, 185, 129, 0.15); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.35);
+    }
+    .card {
+      background: #131a2a; border: 1px solid var(--border); border-radius: 16px; padding: 12px;
+      display: flex; flex-direction: column; gap: 10px;
+    }
+    .lesson-row { display: flex; flex-direction: column; gap: 6px; }
+    .lesson-label {
+      font-size: 12px; color: var(--muted); font-weight: 600;
+      display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;
+    }
+    .lesson-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .reload-btn {
+      padding: 3px 8px; border-radius: 6px; border: 1px solid var(--border);
+      background: var(--surface-2); color: #93c5fd; font-size: 11px; font-weight: 600;
+      cursor: pointer; font-family: inherit;
+    }
+    .reload-btn:hover:not(:disabled) { border-color: var(--primary); }
+    .reload-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .reload-btn.ready {
+      background: rgba(16, 185, 129, 0.18);
+      border-color: rgba(16, 185, 129, 0.55);
+      color: #6ee7b7;
+    }
+    .model-select {
+      padding: 3px 6px; border-radius: 6px; border: 1px solid var(--border);
+      background: var(--surface-2); color: var(--text); font-size: 11px; font-family: inherit;
+    }
+    .lesson-select {
+      width: 100%; padding: 12px 14px; border-radius: 12px;
+      border: 1px solid rgba(59, 130, 246, 0.45); background: var(--surface-2);
+      color: var(--text); font-size: 15px; font-weight: 700; font-family: inherit; cursor: pointer;
+    }
+    .lesson-select:focus {
+      outline: none;
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.2);
+    }
+    .seekbar { width: 100%; accent-color: #60a5fa; }
+    .time-row { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .stage {
+      flex: 1; min-height: 210px; background: #162033; border: 1px solid var(--border);
+      border-radius: 18px; padding: 20px; display: flex; flex-direction: column;
+      justify-content: center; align-items: center; text-align: center; gap: 10px;
+    }
+    .cue-tag { font-size: 12px; color: #60a5fa; font-weight: 700; }
+    .sub-text { font-size: clamp(19px, 5vw, 25px); font-weight: 600; line-height: 1.45; }
+    .sub-next { font-size: 13px; color: var(--muted); }
+    .stage.needs-media {
+      cursor: pointer;
+      border-color: rgba(59, 130, 246, 0.55);
+      background: #17253d;
+    }
+    .stage.needs-media:hover { border-color: var(--primary); }
+    .stage-hint {
+      font-size: 12px;
+      color: #93c5fd;
+      background: rgba(59, 130, 246, 0.16);
+      border: 1px solid rgba(59, 130, 246, 0.35);
+      border-radius: 999px;
+      padding: 5px 12px;
+      font-weight: 600;
+    }
+    .controls { display: grid; grid-template-columns: 1.3fr 1fr; gap: 10px; }
+    .ctrl-btn { border: 0; border-radius: 14px; padding: 15px; font-size: 16px; font-weight: 800; color: #fff; cursor: pointer; }
+    .btn-play { background: var(--green); }
+    .btn-pause { background: var(--amber); }
+    .btn-stop { background: var(--red); }
+    .log { font-size: 11px; color: #93c5fd; background: #0f172a; border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; word-break: break-word; }
+  </style>
+</head>
+<body>
+  <main class="app">
+    <header class="header">
+      <h1>LUYỆN NGHE 2027</h1>
+      <span class="badge">LOOP ON</span>
+    </header>
+
+    <section class="card">
+      <div class="lesson-row">
+        <div class="lesson-label">
+          <label for="lessonSelect">Danh sách bài học</label>
+          <div class="lesson-actions">
+            <span id="lessonInfo">Đang tải...</span>
+            <button id="btnOpenData" class="reload-btn" type="button">Mở data.js</button>
+            <select id="whisperModelSelect" class="model-select" aria-label="Model Whisper" hidden>
+              <option value="Xenova/whisper-tiny.en">tiny.en</option>
+              <option value="Xenova/whisper-base.en">base.en</option>
+            </select>
+            <button id="btnGenSrt" class="reload-btn" type="button" hidden disabled>Tạo SRT</button>
+            <button id="btnSaveSrt" class="reload-btn" type="button" hidden disabled>Lưu SRT</button>
+          </div>
+          <input id="dataFileInput" type="file" accept=".js,application/javascript,text/javascript" hidden />
+        </div>
+        <select id="lessonSelect" class="lesson-select" aria-label="Chọn bài học"></select>
+      </div>
+
+      <input id="seekbar" class="seekbar" type="range" min="0" max="100" step="0.1" value="0" />
+      <div class="time-row">
+        <span id="curTime">00:00.0</span>
+        <span id="statusPill">STOP · Cue -/0</span>
+        <span id="durTime">00:00.0</span>
+      </div>
+    </section>
+
+    <section id="stage" class="stage" aria-live="polite" title="Bấm để chọn MP3/SRT khi thiếu phụ đề">
+      <div id="cueTag" class="cue-tag">Sẵn sàng</div>
+      <div id="subText" class="sub-text">Đang nạp danh sách bài học từ data.js...</div>
+      <div id="subNext" class="sub-next"></div>
+      <div id="stageHint" class="stage-hint" hidden>Bấm vào đây để chọn MP3 / SRT</div>
+    </section>
+
+    <section class="controls">
+      <button id="btnPlayPause" class="ctrl-btn btn-play" type="button">PLAY</button>
+      <button id="btnStop" class="ctrl-btn btn-stop" type="button">STOP</button>
+    </section>
+
+    <div id="logBox" class="log">Status: Script sẵn sàng.</div>
+  </main>
+
+  <audio id="audio" loop preload="metadata" playsinline></audio>
+  <input id="mediaFilesInput" type="file" multiple hidden />
+
+  <script type="module">
+    import { pipeline, env } from "https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2";
+
+    env.allowLocalModels = false;
+    env.useBrowserCache = true;
+
+    const TARGET_SAMPLE_RATE = 16000;
+    const CHUNK_SAMPLES = TARGET_SAMPLE_RATE * 30;
+
+    window.__EMBEDDED_LESSONS__ = window.__EMBEDDED_LESSONS__ || null;
+    const logBox = document.getElementById("logBox");
+    const setLog = (msg) => { logBox.textContent = "Status: " + msg; };
+
+    const audio = document.getElementById("audio");
+    const lessonSelect = document.getElementById("lessonSelect");
+    const lessonInfo = document.getElementById("lessonInfo");
+    const btnOpenData = document.getElementById("btnOpenData");
+    const whisperModelSelect = document.getElementById("whisperModelSelect");
+    const btnGenSrt = document.getElementById("btnGenSrt");
+    const btnSaveSrt = document.getElementById("btnSaveSrt");
+    const dataFileInput = document.getElementById("dataFileInput");
+    const mediaFilesInput = document.getElementById("mediaFilesInput");
+    const seekbar = document.getElementById("seekbar");
+    const curTimeEl = document.getElementById("curTime");
+    const durTimeEl = document.getElementById("durTime");
+    const statusPill = document.getElementById("statusPill");
+    const stageEl = document.getElementById("stage");
+    const cueTag = document.getElementById("cueTag");
+    const subText = document.getElementById("subText");
+    const subNext = document.getElementById("subNext");
+    const stageHint = document.getElementById("stageHint");
+    const btnPlayPause = document.getElementById("btnPlayPause");
+    const btnStop = document.getElementById("btnStop");
+
+    let lessons = [];
+    let cues = [];
+    let hasAudio = false;
+    let hasLoadedSrt = false;
+    let isPlaying = false;
+    let isPaused = false;
+    let isSeeking = false;
+    let timer = null;
+    let fallbackElapsed = 0;
+    let lastTick = 0;
+    let mp3Label = "Audio";
+    let currentMp3File = "";
+    let currentSrtFile = "1.srt";
+    let generatedSrtContent = "";
+    let isGeneratingSrt = false;
+    let cancelWhisperRequested = false;
+    let transcriber = null;
+    let loadedModelId = null;
+    const localObjectUrls = new Map();
+    const localMediaFiles = new Map();
+    const localTextFiles = new Map();
+    let pendingLessonIndex = 0;
+    let needsMediaPrompt = false;
+
+    const yieldFrame = () => new Promise((r) => setTimeout(r, 0));
+
+    function updateSrtButtons() {
+      const missingSrtWithMp3 = hasAudio && !hasLoadedSrt;
+      const showTools = missingSrtWithMp3 || isGeneratingSrt;
+
+      whisperModelSelect.hidden = !showTools;
+      whisperModelSelect.disabled = isGeneratingSrt;
+      btnGenSrt.hidden = !showTools;
+      btnSaveSrt.hidden = !showTools;
+
+      btnGenSrt.disabled = !hasAudio || hasLoadedSrt || isGeneratingSrt;
+      btnGenSrt.textContent = isGeneratingSrt ? "Hủy Whisper" : "Tạo SRT";
+
+      const canSave = missingSrtWithMp3 && !isGeneratingSrt && Boolean(generatedSrtContent && cues.length);
+      btnSaveSrt.disabled = !canSave;
+      btnSaveSrt.classList.toggle("ready", canSave);
+    }
+
+    function setStageNeedsMedia(active, mp3Name = "", srtName = "") {
+      needsMediaPrompt = active;
+      stageEl.classList.toggle("needs-media", active);
+      stageHint.hidden = !active;
+      if (active) {
+        stageHint.textContent = `Bấm vào đây để chọn ${mp3Name || "MP3"} / ${srtName || "SRT"}`;
+      }
+    }
+
+    function toSec(ts) {
+      const p = ts.trim().replace(",", ".").split(":");
+      return p.length === 3 ? (+p[0])*3600 + (+p[1])*60 + (+p[2]) : (+p[0])*60 + (+p[1]);
+    }
+
+    function toSrtTime(sec) {
+      const safe = Math.max(0, Number.isFinite(sec) ? sec : 0);
+      const totalMs = Math.round(safe * 1000);
+      const h = Math.floor(totalMs / 3600000);
+      const m = Math.floor((totalMs % 3600000) / 60000);
+      const s = Math.floor((totalMs % 60000) / 1000);
+      const ms = totalMs % 1000;
+      return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")},${String(ms).padStart(3, "0")}`;
+    }
+
+    function buildSRT(list) {
+      return list.map((c, i) => `${i + 1}\n${toSrtTime(c.start)} --> ${toSrtTime(c.end)}\n${c.text}`).join("\n\n") + "\n";
+    }
+
+    function fmt(t) {
+      t = Math.max(0, Number.isFinite(t) ? t : 0);
+      const m = String(Math.floor(t / 60)).padStart(2, "0");
+      const s = (t % 60).toFixed(1).padStart(4, "0");
+      return m + ":" + s;
+    }
+
+    function parseSRT(raw) {
+      const blocks = String(raw || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").split(/\n\s*\n+/);
+      const list = [];
+      const timeRe = /(\d{1,2}:\d{2}:\d{2}[,\.]\d{3})\s*-->\s*(\d{1,2}:\d{2}:\d{2}[,\.]\d{3})/;
+      for (const block of blocks) {
+        const lines = block.split("\n").map((s) => s.trim()).filter(Boolean);
+        if (lines.length < 2) continue;
+        let idx = String(list.length + 1);
+        let tLineIdx = 0;
+        if (/^\d+$/.test(lines[0])) { idx = lines[0]; tLineIdx = 1; }
+        const m = lines[tLineIdx] ? lines[tLineIdx].match(timeRe) : null;
+        if (!m) continue;
+        const body = lines.slice(tLineIdx + 1).join(" ").replace(/\s+/g, " ").trim();
+        if (!body) continue;
+        list.push({ idx, start: toSec(m[1]), end: toSec(m[2]), text: body });
+      }
+      return list.sort((a, b) => a.start - b.start);
+    }
+
+    function getDuration() {
+      if (hasAudio && Number.isFinite(audio.duration) && audio.duration > 0) return audio.duration;
+      if (cues.length) return cues[cues.length - 1].end + 2;
+      return 0;
+    }
+
+    function findCueIndex(t) {
+      let lo = 0, hi = cues.length - 1, ans = -1;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        if (cues[mid].start <= t) { ans = mid; lo = mid + 1; }
+        else { hi = mid - 1; }
+      }
+      return ans;
+    }
+
+    function renderAt(t) {
+      const dur = getDuration();
+      curTimeEl.textContent = fmt(t);
+      durTimeEl.textContent = fmt(dur);
+      if (!isSeeking && dur > 0) {
+        seekbar.max = dur.toFixed(1);
+        seekbar.value = Math.min(t, dur);
+      }
+      const state = isPlaying ? "PLAY" : (isPaused ? "PAUSE" : "STOP");
+      if (!cues.length) { statusPill.textContent = state + " · Cue -/0"; return; }
+      const pos = findCueIndex(t);
+      if (pos < 0) {
+        cueTag.textContent = "Chờ phụ đề (" + Math.max(0, cues[0].start - t).toFixed(1) + "s)";
+        subText.textContent = cues[0].text;
+        subNext.textContent = "Bắt đầu lúc " + fmt(cues[0].start);
+        statusPill.textContent = state + " · Cue -/" + cues.length;
+        return;
+      }
+      const cur = cues[pos];
+      statusPill.textContent = state + " · Cue " + (pos + 1) + "/" + cues.length;
+      const next = pos + 1 < cues.length ? cues[pos + 1] : null;
+      cueTag.textContent = t <= cur.end
+        ? "Cue #" + cur.idx + " · " + fmt(cur.start) + " → " + fmt(cur.end)
+        : (next ? "Nghỉ · Tiếp lúc " + fmt(next.start) : "Hết · Chuẩn bị lặp");
+      subText.textContent = cur.text;
+      subNext.textContent = next ? "Tiếp: " + next.text : "";
+    }
+
+    function tick() {
+      const now = performance.now();
+      const dt = (now - lastTick) / 1000;
+      lastTick = now;
+      let t = 0;
+      if (hasAudio) { t = audio.currentTime || 0; }
+      else {
+        fallbackElapsed += dt;
+        const dur = getDuration();
+        if (dur > 0) fallbackElapsed %= dur;
+        t = fallbackElapsed;
+      }
+      renderAt(t);
+    }
+
+    function startTimer() {
+      clearInterval(timer);
+      lastTick = performance.now();
+      timer = setInterval(tick, 100);
+    }
+
+    async function startPlay() {
+      if (!hasAudio && !cues.length) { setLog("Chưa có bài học hợp lệ."); return; }
+      if (hasAudio) {
+        audio.loop = true;
+        try { await audio.play(); } catch (err) { setLog("Audio play bị chặn: " + (err?.message || err)); }
+      }
+      isPlaying = true; isPaused = false;
+      btnPlayPause.textContent = "PAUSE";
+      btnPlayPause.className = "ctrl-btn btn-pause";
+      renderAt(hasAudio ? audio.currentTime : fallbackElapsed);
+      startTimer();
+      setLog("Đang phát (LOOP): " + currentMp3File);
+    }
+
+    function pausePlay() {
+      clearInterval(timer); timer = null;
+      if (hasAudio) audio.pause();
+      isPlaying = false; isPaused = true;
+      btnPlayPause.textContent = "PLAY";
+      btnPlayPause.className = "ctrl-btn btn-play";
+      renderAt(hasAudio ? audio.currentTime : fallbackElapsed);
+      setLog("Đã tạm dừng.");
+    }
+
+    function stopPlay() {
+      if (isGeneratingSrt) cancelWhisperRequested = true;
+      clearInterval(timer); timer = null;
+      if (hasAudio) { audio.pause(); audio.currentTime = 0; }
+      fallbackElapsed = 0;
+      isPlaying = false; isPaused = false;
+      btnPlayPause.textContent = "PLAY";
+      btnPlayPause.className = "ctrl-btn btn-play";
+      if (cues.length) {
+        cueTag.textContent = "Cue #" + cues[0].idx;
+        subText.textContent = cues[0].text;
+        subNext.textContent = cues.length > 1 ? "Tiếp: " + cues[1].text : "";
+      }
+      renderAt(0);
+      setLog("Đã dừng.");
+    }
+
+    async function normalizeAudioTo16kMono(fileOrUrl) {
+      let arrayBuffer;
+      if (fileOrUrl instanceof Blob) {
+        arrayBuffer = await fileOrUrl.arrayBuffer();
+      } else {
+        const res = await fetch(fileOrUrl);
+        if (!res.ok) throw new Error(`Không tải được audio (HTTP ${res.status}).`);
+        arrayBuffer = await res.arrayBuffer();
+      }
+
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) throw new Error("Trình duyệt không hỗ trợ AudioContext.");
+
+      const ctx = new AudioCtx();
+      let decoded;
+      try {
+        decoded = await ctx.decodeAudioData(arrayBuffer.slice(0));
+      } finally {
+        await ctx.close().catch(() => {});
+      }
+
+      const length = Math.max(1, Math.ceil(decoded.duration * TARGET_SAMPLE_RATE));
+      const offlineCtx = new OfflineAudioContext(1, length, TARGET_SAMPLE_RATE);
+      const src = offlineCtx.createBufferSource();
+      src.buffer = decoded;
+      src.connect(offlineCtx.destination);
+      src.start(0);
+      const rendered = await offlineCtx.startRendering();
+      return rendered.getChannelData(0);
+    }
+
+    async function generateSrtFromCurrentMp3() {
+      if (isGeneratingSrt) {
+        cancelWhisperRequested = true;
+        setLog("Đang hủy Whisper...");
+        return;
+      }
+      if (!hasAudio || hasLoadedSrt) return;
+
+      isGeneratingSrt = true;
+      cancelWhisperRequested = false;
+      generatedSrtContent = "";
+      cues = [];
+      updateSrtButtons();
+      setStageNeedsMedia(false);
+      cueTag.textContent = "Whisper AI";
+      subText.textContent = "Đang chuẩn hóa audio 16 kHz...";
+      subNext.textContent = "";
+      setLog(`Đang chuẩn hóa ${currentMp3File} cho Whisper...`);
+
+      try {
+        const key = String(currentMp3File || "").toLowerCase();
+        const source = localMediaFiles.get(key) || audio.currentSrc || audio.src;
+        if (!source) throw new Error("Không tìm thấy nguồn MP3.");
+
+        const audioData = await normalizeAudioTo16kMono(source);
+        if (cancelWhisperRequested) throw new Error("CANCELLED");
+
+        const selectedModel = whisperModelSelect.value || "Xenova/whisper-tiny.en";
+        if (!transcriber || loadedModelId !== selectedModel) {
+          subText.textContent = `Đang tải ${selectedModel}...`;
+          setLog(`Đang tải mô hình ${selectedModel}...`);
+          transcriber = await pipeline("automatic-speech-recognition", selectedModel, {
+            progress_callback: (info) => {
+              if (info.status === "progress" && typeof info.progress === "number") {
+                const pct = Math.min(99, Math.round(info.progress));
+                setLog(`Đang tải ${selectedModel} (${pct}%)...`);
+              }
+            },
+          });
+          loadedModelId = selectedModel;
+        }
+
+        const totalChunks = Math.max(1, Math.ceil(audioData.length / CHUNK_SAMPLES));
+        for (let cIdx = 0; cIdx < totalChunks; cIdx++) {
+          if (cancelWhisperRequested) break;
+          const startSample = cIdx * CHUNK_SAMPLES;
+          const endSample = Math.min(audioData.length, startSample + CHUNK_SAMPLES);
+          const chunkAudio = audioData.slice(startSample, endSample);
+          const offsetSec = startSample / TARGET_SAMPLE_RATE;
+          const chunkDur = chunkAudio.length / TARGET_SAMPLE_RATE;
+
+          const pct = Math.round(((cIdx + 1) / totalChunks) * 100);
+          cueTag.textContent = `Whisper · ${cIdx + 1}/${totalChunks} (${pct}%)`;
+          setLog(`Nhận diện đoạn ${cIdx + 1}/${totalChunks} từ ${currentMp3File}...`);
+
+          const res = await transcriber(chunkAudio, { return_timestamps: true });
+          const rawChunks = Array.isArray(res.chunks) && res.chunks.length > 0
+            ? res.chunks
+            : [{ timestamp: [0, chunkDur], text: res.text || "" }];
+
+          const newSegs = rawChunks
+            .map((c, i) => {
+              const text = (c.text || "").trim();
+              if (!text) return null;
+              const s = offsetSec + (Array.isArray(c.timestamp) && typeof c.timestamp[0] === "number" ? c.timestamp[0] : i * 3);
+              const e = offsetSec + (Array.isArray(c.timestamp) && typeof c.timestamp[1] === "number" ? c.timestamp[1] : Math.min(chunkDur, s - offsetSec + 5));
+              return {
+                idx: String(cues.length + i + 1),
+                start: Number(s.toFixed(3)),
+                end: Number(Math.max(s + 0.5, e).toFixed(3)),
+                text,
+              };
+            })
+            .filter(Boolean);
+
+          if (newSegs.length > 0) {
+            cues = cues.concat(newSegs).map((seg, i) => ({ ...seg, idx: String(i + 1) }));
+            generatedSrtContent = buildSRT(cues);
+            renderAt(hasAudio ? (audio.currentTime || 0) : 0);
+          }
+          await yieldFrame();
+        }
+
+        if (cancelWhisperRequested) {
+          setLog(`Đã hủy tạo SRT cho ${currentMp3File}.`);
+        } else if (!cues.length) {
+          setLog(`Whisper không nhận diện được lời thoại trong ${currentMp3File}.`);
+        } else {
+          generatedSrtContent = buildSRT(cues);
+          renderAt(hasAudio ? (audio.currentTime || 0) : 0);
+          setLog(`Whisper tạo xong ${cues.length} cue từ ${currentMp3File}. Bấm "Lưu SRT" để tải ${currentSrtFile}.`);
+        }
+      } catch (err) {
+        if (err?.message === "CANCELLED") {
+          setLog(`Đã hủy tạo SRT cho ${currentMp3File}.`);
+        } else {
+          console.error(err);
+          setLog(`Lỗi Whisper/CORS với ${currentMp3File}: ${err?.message || err}`);
+        }
+      } finally {
+        isGeneratingSrt = false;
+        cancelWhisperRequested = false;
+        updateSrtButtons();
+      }
+    }
+
+    function saveGeneratedSrt() {
+      if (!generatedSrtContent || !cues.length || hasLoadedSrt) {
+        setLog("Chưa có phụ đề vừa tạo để lưu.");
+        return;
+      }
+      const blob = new Blob([generatedSrtContent], { type: "text/plain;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = currentSrtFile || "subtitles.srt";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setLog(`Đã lưu ${a.download} (${cues.length} cue).`);
+    }
+
+    function extractLessons(raw) {
+      if (Array.isArray(raw)) return raw;
+      if (raw && Array.isArray(raw.lessons)) return raw.lessons;
+      if (raw && Array.isArray(raw.LESSONS)) return raw.LESSONS;
+      return [];
+    }
+
+    function extractBracketArray(text, startIndex) {
+      let depth = 0, inString = null, escaped = false;
+      for (let i = startIndex; i < text.length; i++) {
+        const ch = text[i];
+        if (escaped) { escaped = false; continue; }
+        if (ch === "\\") { escaped = true; continue; }
+        if (inString) { if (ch === inString) inString = null; continue; }
+        if (ch === '"' || ch === "'" || ch === "`") { inString = ch; continue; }
+        if (ch === "[") depth++;
+        else if (ch === "]") {
+          depth--;
+          if (depth === 0) return text.slice(startIndex, i + 1);
+        }
+      }
+      return null;
+    }
+
+    function parseDataJsText(code) {
+      const text = String(code || "").replace(/^\uFEFF/, "").trim();
+      if (!text) return [];
+      const eqMatch = text.match(/(?:window\.)?LESSONS\s*=\s*/i);
+      if (eqMatch) {
+        const arrStart = text.indexOf("[", eqMatch.index + eqMatch[0].length - 1);
+        if (arrStart !== -1) {
+          const arrLiteral = extractBracketArray(text, arrStart);
+          if (arrLiteral) {
+            try {
+              const parsed = new Function("return (" + arrLiteral + ");")();
+              const extracted = extractLessons(parsed);
+              if (extracted.length) return extracted;
+            } catch (_) {}
+          }
+        }
+      }
+      try {
+        const fn = new Function(text + '\nreturn typeof LESSONS !== "undefined" ? LESSONS : null;');
+        return extractLessons(fn());
+      } catch (_) {
+        return [];
+      }
+    }
+
+    function applyManualLessons(rawList, sourceName = "data.js") {
+      lessons = extractLessons(rawList);
+      lessonSelect.innerHTML = "";
+      if (!lessons.length) {
+        lessonSelect.disabled = true;
+        lessonInfo.textContent = "0 bài";
+        cueTag.textContent = "Chưa có dữ liệu";
+        subText.textContent = "Không đọc được danh sách bài học từ " + sourceName + ".";
+        subNext.textContent = "";
+        hasAudio = false;
+        hasLoadedSrt = false;
+        updateSrtButtons();
+        setLog("File " + sourceName + " không chứa LESSONS hợp lệ.");
+        return;
+      }
+      lessonSelect.disabled = false;
+      lessonInfo.textContent = `${lessons.length} bài`;
+      lessons.forEach((item, index) => {
+        const opt = document.createElement("option");
+        opt.value = String(index);
+        opt.textContent = item.title || `Bài ${item.id ?? (index + 1)}`;
+        lessonSelect.appendChild(opt);
+      });
+      lessonSelect.onchange = () => {
+        const idx = Number(lessonSelect.value);
+        pendingLessonIndex = idx;
+        loadLesson(idx, true);
+      };
+      setLog("Đã nạp " + lessons.length + " bài từ " + sourceName + ".");
+      loadLesson(0, false);
+    }
+
+    function registerLocalMediaFiles(fileList) {
+      const added = [];
+      for (const f of Array.from(fileList || [])) {
+        const key = String(f.name || "").trim().toLowerCase();
+        if (!key) continue;
+        if (localObjectUrls.has(key)) URL.revokeObjectURL(localObjectUrls.get(key));
+        localObjectUrls.set(key, URL.createObjectURL(f));
+        localMediaFiles.set(key, f);
+        if (key.endsWith(".srt") || key.endsWith(".txt") || key.endsWith(".vtt")) {
+          localTextFiles.set(key, f);
+        }
+        added.push(key);
+      }
+      return added;
+    }
+
+    async function resolveMediaSource(fileName) {
+      const key = String(fileName || "").trim().toLowerCase();
+      if (localObjectUrls.has(key)) return { url: localObjectUrls.get(key), isLocal: true };
+      const isRestrictedLocal = location.protocol === "content:" || location.protocol === "file:";
+      if (isRestrictedLocal) return { url: "", isLocal: false };
+      return { url: key, isLocal: false };
+    }
+
+    function loadDataScript(forceReload = false) {
+      return new Promise((resolve) => {
+        const old = document.getElementById("dataScript");
+        if (old) old.remove();
+        delete window.LESSONS;
+        const s = document.createElement("script");
+        s.id = "dataScript";
+        s.src = "./data.js" + (forceReload ? "?t=" + Date.now() : "");
+        s.onload = () => resolve(true);
+        s.onerror = () => resolve(false);
+        document.body.appendChild(s);
+      });
+    }
+
+    async function resolveLessons(forceReload = false) {
+      const protocol = location.protocol;
+      const isRestrictedLocal = protocol === "content:" || protocol === "file:";
+      const embedded = extractLessons(window.__EMBEDDED_LESSONS__);
+      if (embedded.length && isRestrictedLocal) return embedded;
+
+      if (!isRestrictedLocal || !forceReload) {
+        await loadDataScript(forceReload);
+        const fromWindow = extractLessons(window.LESSONS);
+        if (fromWindow.length) return fromWindow;
+      }
+
+      if (isRestrictedLocal) {
+        setLog(
+          "Đang mở qua " + protocol + " nên Chrome chặn đọc ./data.js, 1.mp3, 1.srt. " +
+          "Hãy chạy qua HTTP/GitHub Pages (hoặc Termux/KSWEB) để tự nhận data.js."
+        );
+        return embedded;
+      }
+
+      try {
+        const url = "./data.js" + (forceReload ? "?t=" + Date.now() : "");
+        const res = await fetch(url, { cache: "no-store" });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const code = await res.text();
+        const match = code.match(/LESSONS\s*=\s*(\[[\s\S]*?\])\s*;?/i);
+        if (!match) return [];
+        const parsed = new Function("return " + match[1])();
+        return Array.isArray(parsed) ? parsed : [];
+      } catch (err) {
+        setLog("Không đọc được ./data.js: " + (err?.message || err));
+        return [];
+      }
+    }
+
+    async function loadLesson(index, autoPlay = false) {
+      const item = lessons[index];
+      if (!item) return;
+      stopPlay();
+      lessonSelect.value = String(index);
+
+      const fallbackNum = item.id ?? (index + 1);
+      const mp3File = String(item.mp3 || `${fallbackNum}.mp3`).trim().toLowerCase();
+      const srtFile = String(item.srt || `${fallbackNum}.srt`).trim().toLowerCase();
+      mp3Label = item.title || `Bài ${fallbackNum}`;
+      currentMp3File = mp3File;
+      currentSrtFile = srtFile;
+      generatedSrtContent = "";
+      hasLoadedSrt = false;
+
+      const mp3Resolved = await resolveMediaSource(mp3File);
+      if (mp3Resolved.url) {
+        audio.src = mp3Resolved.url;
+        audio.load();
+        hasAudio = true;
+      } else {
+        audio.removeAttribute("src");
+        audio.load();
+        hasAudio = false;
+      }
+
+      cues = [];
+      if (typeof item.srtText === "string" && item.srtText.trim()) {
+        cues = parseSRT(item.srtText);
+        hasLoadedSrt = cues.length > 0;
+        setLog(`Đã nạp ${mp3Label} từ data.js (${cues.length} cue).`);
+      } else {
+        const srtFileObj = localTextFiles.get(srtFile);
+        if (srtFileObj) {
+          try {
+            cues = parseSRT(await srtFileObj.text());
+            hasLoadedSrt = cues.length > 0;
+            setLog(`Đã nạp ${mp3File} + ${srtFile} (${cues.length} cue).`);
+          } catch (err) {
+            setLog(`Lỗi đọc ${srtFile}: ${err?.message || err}`);
+          }
+        } else {
+          const srtResolved = await resolveMediaSource(srtFile);
+          if (srtResolved.url) {
+            try {
+              const res = await fetch(srtResolved.url, { cache: "no-store" });
+              if (!res.ok) throw new Error("HTTP " + res.status);
+              cues = parseSRT(await res.text());
+              hasLoadedSrt = cues.length > 0;
+              setLog(`Đã nạp ${mp3File} + ${srtFile} (${cues.length} cue).`);
+            } catch (err) {
+              setLog(`Lỗi tải ${srtFile}: ${err?.message || err}`);
+            }
+          } else {
+            pendingLessonIndex = index;
+            const haveMp3 = hasAudio ? `đã có ${mp3File}` : `thiếu ${mp3File}`;
+            setLog(`Thiếu ${srtFile} (${haveMp3}) trên ${location.protocol}. Bấm "Tạo SRT" hoặc chọn file.`);
+          }
+        }
+      }
+
+      if (hasLoadedSrt) {
+        setStageNeedsMedia(false);
+        cueTag.textContent = "Đã nạp " + cues.length + " đoạn";
+        subText.textContent = cues[0].text;
+        subNext.textContent = cues.length > 1 ? "Tiếp: " + cues[1].text : "";
+      } else if (hasAudio) {
+        setStageNeedsMedia(false);
+        cueTag.textContent = "Thiếu SRT";
+        subText.textContent = `Đã nạp ${mp3File}. Bấm "Tạo SRT" để nhận diện bằng Whisper.`;
+        subNext.textContent = `Sau khi tạo có thể bấm "Lưu SRT" (${srtFile}).`;
+      } else {
+        setStageNeedsMedia(true, mp3File, srtFile);
+        cueTag.textContent = "Chưa có SRT";
+        subText.textContent = "Không có phụ đề cho bài này.";
+        subNext.textContent = `Cần ${mp3File} và ${srtFile} cho ${mp3Label}.`;
+      }
+
+      updateSrtButtons();
+      renderAt(0);
+      if (autoPlay) await startPlay();
+    }
+
+    async function initLessons(forceReload = false) {
+      lessonInfo.textContent = "Đang tải...";
+      lessons = await resolveLessons(forceReload);
+      lessonSelect.innerHTML = "";
+
+      if (!lessons.length) {
+        lessonSelect.disabled = true;
+        lessonInfo.textContent = "0 bài";
+        cueTag.textContent = "Chưa có dữ liệu";
+        hasAudio = false;
+        hasLoadedSrt = false;
+        if (location.protocol === "content:" || location.protocol === "file:") {
+          subText.textContent = "Chrome đang chặn đọc file cục bộ (" + location.protocol + ").";
+          subNext.textContent = "Mở qua GitHub Pages / local server (Termux, KSWEB) để tự nạp data.js.";
+        } else {
+          subText.textContent = "Không tìm thấy danh sách bài học trong data.js.";
+          subNext.textContent = "Kiểm tra file data.js nằm cùng cấp với main.html.";
+        }
+        updateSrtButtons();
+        return;
+      }
+
+      lessonSelect.disabled = false;
+      lessonInfo.textContent = `${lessons.length} bài`;
+      lessons.forEach((item, index) => {
+        const opt = document.createElement("option");
+        opt.value = String(index);
+        opt.textContent = item.title || `Bài ${item.id ?? (index + 1)}`;
+        lessonSelect.appendChild(opt);
+      });
+
+      lessonSelect.onchange = () => loadLesson(Number(lessonSelect.value), true);
+      loadLesson(0, false);
+    }
+
+    btnOpenData.addEventListener("click", () => {
+      dataFileInput.value = "";
+      dataFileInput.click();
+    });
+    dataFileInput.addEventListener("change", async () => {
+      const file = dataFileInput.files && dataFileInput.files[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const parsed = parseDataJsText(text);
+        applyManualLessons(parsed, file.name);
+        if (location.protocol === "content:" || location.protocol === "file:") {
+          pendingLessonIndex = Number(lessonSelect.value) || 0;
+          setLog("Đã nạp " + file.name + ". Bấm vào khung phụ đề để chọn MP3/SRT.");
+        }
+      } catch (err) {
+        setLog("Lỗi đọc " + file.name + ": " + (err?.message || err));
+      }
+    });
+    btnGenSrt.addEventListener("click", generateSrtFromCurrentMp3);
+    btnSaveSrt.addEventListener("click", saveGeneratedSrt);
+    stageEl.addEventListener("click", () => {
+      if (!needsMediaPrompt && hasAudio && cues.length) return;
+      pendingLessonIndex = Number(lessonSelect.value) || 0;
+      mediaFilesInput.value = "";
+      mediaFilesInput.click();
+    });
+    mediaFilesInput.addEventListener("change", async () => {
+      if (!mediaFilesInput.files || !mediaFilesInput.files.length) return;
+      const added = registerLocalMediaFiles(mediaFilesInput.files);
+      const idx = Number(lessonSelect.value) || pendingLessonIndex || 0;
+      await loadLesson(idx, false);
+      if (!cues.length && !hasAudio) {
+        setLog("Đã nhận: " + added.join(", ") + ". Bấm khung phụ đề thêm file còn lại.");
+      }
+    });
+    btnPlayPause.addEventListener("click", () => (isPlaying ? pausePlay() : startPlay()));
+    btnStop.addEventListener("click", stopPlay);
+    seekbar.addEventListener("input", () => { isSeeking = true; curTimeEl.textContent = fmt(Number(seekbar.value)); });
+    seekbar.addEventListener("change", () => {
+      const v = Number(seekbar.value);
+      if (hasAudio) audio.currentTime = v; else fallbackElapsed = v;
+      isSeeking = false;
+      renderAt(v);
+    });
+    audio.addEventListener("loadedmetadata", () => renderAt(audio.currentTime || 0));
+    audio.addEventListener("error", () => {
+      const code = audio.error ? audio.error.code : "?";
+      setLog(`Lỗi phát MP3 (${currentMp3File || "không rõ"}, mã ${code}).`);
+    });
+
+    window.addEventListener("load", () => initLessons(false));
+  </script>
+</body>
+</html>
